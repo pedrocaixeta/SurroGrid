@@ -26,8 +26,8 @@ OUTPUT_SUFFIX = "_direc_Inferred"
 # ------------------------ Sub-Stage Entrypoints ---------------------------- #
 # --------------------------------------------------------------------------- #
 STEP1_DIR = PIPELINE_DIR / "1.Cheap_Ground_Truth"
-STEP2_DIR = PIPELINE_DIR / "2.Feature_and_Preprocessing"
-STEP3_DIR = PIPELINE_DIR / "3.Forward_Pass"
+STEP2_DIR = PIPELINE_DIR / "3.Feature_and_Preprocessing"
+STEP3_DIR = PIPELINE_DIR / "4.Forward_Pass"
 
 STEP1_SCRIPT = str(STEP1_DIR / "main.py")
 STEP2_SCRIPT = str(STEP2_DIR / "main.py")

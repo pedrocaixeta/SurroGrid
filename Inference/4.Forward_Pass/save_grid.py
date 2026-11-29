@@ -1,4 +1,4 @@
-"""HDF5 I/O helper for Inference/3.Forward_Pass.
+"""HDF5 I/O helper for Inference/4.Forward_Pass.
 
 Locates `*_Features.h5` input files by grid ID, copies them into `STORAGE_DIR`
 so upstream files are never modified in-place, saves `/surrogate_out/*`

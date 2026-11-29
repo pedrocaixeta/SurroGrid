@@ -5,12 +5,12 @@ End-to-end single-grid inference runner that executes all three verified SurroGr
 ```text
 0.Raw_grids/<grid>.h5
   -->  [Stage 1: 1.Cheap_Ground_Truth]        (OMP/MKL/OPENBLAS=1)
-  -->  [Stage 2: 2.Feature_and_Preprocessing] (OMP/MKL/OPENBLAS=1)
-  -->  [Stage 3: 3.Forward_Pass]              (OMP/MKL=n_cpu, CPU PyTorch)
+  -->  [Stage 2: 3.Feature_and_Preprocessing] (OMP/MKL/OPENBLAS=1)
+  -->  [Stage 3: 4.Forward_Pass]              (OMP/MKL=n_cpu, CPU PyTorch)
   -->  Directly_Inferred/<grid>_direc_Inferred.h5
 ```
 
-The standalone step-by-step folders (`1.Cheap_Ground_Truth/`, `2.Feature_and_Preprocessing/`, `3.Forward_Pass/`) remain completely intact and are invoked as isolated subprocesses — zero duplicated code, zero `sys.modules` collisions, and clean per-stage BLAS/OpenMP threading.
+The standalone step-by-step folders (`1.Cheap_Ground_Truth/`, `3.Feature_and_Preprocessing/`, `4.Forward_Pass/`) remain completely intact and are invoked as isolated subprocesses — zero duplicated code, zero `sys.modules` collisions, and clean per-stage BLAS/OpenMP threading.
 
 ## Surrogate Model Choice: Why `mae_maex` (NMAE) Instead of `alpha_peak`?
 
@@ -29,7 +29,7 @@ On the held-out test set (`train_combined-5862890.out` vs `train_combined-586301
 | `|S|` Median NMAE (full year) | **9.10%** | 9.62% |
 | Phase Angle MAE | **4.62 deg** | 5.70 deg |
 
-In addition, visual inspection of `S_07_peak_demand_grid_batched.png` and `P_07_peak_demand_grid_batched.png` confirmed symmetric scatter along the 1:1 diagonal across the entire range (`0` to `1.75 MVA`) with no systematic under-prediction of peaks. `2.Feature_and_Preprocessing` automatically reads `VMD_K_MODES` and `TS_PERIODS` from the paired `scalers_*.json`, so switching models only requires updating `MODEL_PATH` and `SCALER_PATH`.
+In addition, visual inspection of `S_07_peak_demand_grid_batched.png` and `P_07_peak_demand_grid_batched.png` confirmed symmetric scatter along the 1:1 diagonal across the entire range (`0` to `1.75 MVA`) with no systematic under-prediction of peaks. `3.Feature_and_Preprocessing` automatically reads `VMD_K_MODES` and `TS_PERIODS` from the paired `scalers_*.json`, so switching models only requires updating `MODEL_PATH` and `SCALER_PATH`.
 
 ## Output HDF5 Keys (`--keep_mode`)
 

@@ -5,9 +5,9 @@ Runs the trained baseline Transformer surrogate (`baseline_mae_maex_HPOfromOct15
 > **Why `mae_maex` (NMAE) instead of `alpha_peak`?** Despite targeting transformer peak load (`|S|`), held-out test evaluation showed `baseline_mae_maex_HPOfromOct15th.pt` beat `baseline_alpha_peak_HPOfromOct17th.pt` on peak load itself (`|S|` Peak Load MdAPE **4.15%** vs 5.76%, R^2 **0.9839** vs 0.9690, 95th percentile **16.86%** vs 17.65%, with unbiased 1:1 peak scatter). See [../README.md](../README.md) for the full comparison table.
 
 ```text
-Step_by_Step/2.Featured_and_Preprocessed/<grid>_DmdAllocated_Features.h5
+Step_by_Step/3.Featured_and_Preprocessed/<grid>_DmdAllocated_Features.h5
   -->  [Step 3: Surrogate Forward Pass]
-  -->  Step_by_Step/3.Forward_Past/<grid>_DmdAllocated_Features_Predicted.h5
+  -->  Step_by_Step/4.Forward_Past/<grid>_DmdAllocated_Features_Predicted.h5
 ```
 
 ## What It Does (`main.py`)
@@ -31,8 +31,8 @@ For a given grid ID, `main.py` copies `<grid>_DmdAllocated_Features.h5` into `ST
 
 Paths and checkpoint settings live in [pipeline_config.py](pipeline_config.py):
 
-- **`DATA_GRID_DIR`**: `/dss/dssfs05/lwp-dss-0003/pn98cu/pn98cu-dss-0001/PedroC/INFERENCE/Step_by_Step/2.Featured_and_Preprocessed/`
-- **`STORAGE_DIR`**: `/dss/dssfs05/lwp-dss-0003/pn98cu/pn98cu-dss-0001/PedroC/INFERENCE/Step_by_Step/3.Forward_Past/`
+- **`DATA_GRID_DIR`**: `/dss/dssfs05/lwp-dss-0003/pn98cu/pn98cu-dss-0001/PedroC/INFERENCE/Step_by_Step/3.Featured_and_Preprocessed/`
+- **`STORAGE_DIR`**: `/dss/dssfs05/lwp-dss-0003/pn98cu/pn98cu-dss-0001/PedroC/INFERENCE/Step_by_Step/4.Forward_Past/`
 - **`OUTPUT_SUFFIX`**: `_Predicted`
 - **`MODEL_PATH`**: `./baseline_mae_maex_HPOfromOct15th.pt`
 - **`SCALER_PATH`**: `./scalers_baseline_mae_maex_HPOfromOct15th.json`

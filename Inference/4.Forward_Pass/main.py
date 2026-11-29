@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Global orchestrator for Inference/3.Forward_Pass (Step 4).
+"""Global orchestrator for Inference/4.Forward_Pass (Step 4).
 
-For a single `*_DmdAllocated_Features.h5` file from `2.Feature_and_Preprocessing`:
+For a single `*_DmdAllocated_Features.h5` file from `3.Feature_and_Preprocessing`:
 1. Copies the input `.h5` file from `DATA_GRID_DIR` into `STORAGE_DIR`.
 2. Loads `/surrogate_in/features_scaled` (e.g., 8760 x 45) and validates exact feature order.
 3. Loads the trained Transformer checkpoint (`baseline_mae_maex_HPOfromOct15th.pt`)

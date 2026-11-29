@@ -63,7 +63,7 @@ Because of disk quota constraints on LRZ DSS, this step does **not** duplicate t
 Run the self-submitting launcher directly from the login node (do **not** prefix with `sbatch`). It automatically submits a SLURM job that activates the `inference` conda environment and runs `assign_dh_hp.py` on the compute node:
 
 ```bash
-cd Inference/1,5.Assing_building_to_DHxHP
+cd Inference/2.Assing_building_to_DHxHP
 ./run_assign_dh_hp.sh ALL --dry-run
 ./run_assign_dh_hp.sh ALL
 ./run_assign_dh_hp.sh SWM

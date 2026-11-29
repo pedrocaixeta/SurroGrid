@@ -1,4 +1,4 @@
-"""Top-level configuration for Inference/2.Feature_and_Preprocessing.
+"""Top-level configuration for Inference/3.Feature_and_Preprocessing.
 
 Edit DATA_GRID_DIR, STORAGE_DIR, OUTPUT_SUFFIX, and SCALER_PATH here to control
 where demand-allocated grids are read from and where feature-enriched HDF5 files
@@ -20,15 +20,15 @@ PIPELINE_DIR = Path(__file__).resolve().parent
 DATA_GRID_DIR = "/dss/dssfs05/lwp-dss-0003/pn98cu/pn98cu-dss-0001/PedroC/INFERENCE/Step_by_Step/1.Cheap_Ground_Truthed/"
 
 # Output folder where completed *_DmdAllocated_Features.h5 files are saved
-STORAGE_DIR = "/dss/dssfs05/lwp-dss-0003/pn98cu/pn98cu-dss-0001/PedroC/INFERENCE/Step_by_Step/2.Featured_and_Preprocessed/"
+STORAGE_DIR = "/dss/dssfs05/lwp-dss-0003/pn98cu/pn98cu-dss-0001/PedroC/INFERENCE/Step_by_Step/3.Featured_and_Preprocessed/"
 
 # Suffix appended to the filename once extraction + VMD + scaling finish successfully
 OUTPUT_SUFFIX = "_Features"
 
 # Frozen training scalers exported once from ts_train.h5 via export_scalers.py
-# Stored alongside the matching .pt checkpoint in ../3.Forward_Pass/
+# Stored alongside the matching .pt checkpoint in ../4.Forward_Pass/
 SCALER_PATH = str(
-    PIPELINE_DIR.parent / "3.Forward_Pass" / "scalers_baseline_mae_maex_HPOfromOct15th.json"
+    PIPELINE_DIR.parent / "4.Forward_Pass" / "scalers_baseline_mae_maex_HPOfromOct15th.json"
 )
 
 # --------------------------------------------------------------------------- #
