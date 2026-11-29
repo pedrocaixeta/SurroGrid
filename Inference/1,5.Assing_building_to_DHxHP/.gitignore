@@ -1,0 +1,10 @@
+# Ignore runtime SLURM logs, test grids, and large unzipped Zensus CSVs (>100 MB GitHub limit)
+logs/
+Grids_for_testing/
+__pycache__/
+*.pyc
+*.inprogress.*
+Zensus2022_Gebaeude_nach_Energietraeger_der_Heizung_100m-Gitter.csv
+Zensus2022_Gebaeude_nach_Energietraeger_der_Heizung_1km-Gitter.csv
+Zensus2022_Gebaeude_nach_Energietraeger_der_Heizung_10km-Gitter.csv
+ALL_buildings_FLH_infere_installed_Capacity.xlsx
