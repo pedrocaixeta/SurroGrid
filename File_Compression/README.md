@@ -18,6 +18,8 @@ cd File_Compression
 
 # Compress with a custom level (e.g. level 9) or extra sbatch flags
 ./submit_compress.sh /dss/dssfs05/.../your_folder 9 --time=0-04:00:00
+# Each Raw Imported Grids need about 0,082 seconds to be decompressed
+# Each *pwrflw.h5 files need about 0,3 seconds
 
 # Decompress all .h5.zst files in a folder back to .h5
 ./submit_decompress.sh /dss/dssfs05/.../your_folder
