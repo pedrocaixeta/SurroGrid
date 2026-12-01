@@ -950,20 +950,50 @@ def _run_loop3_dso_capacity(
 # --------------------------------------------------------------------------- #
 # --------------------- Output Writers & Summary Reporter ------------------- #
 # --------------------------------------------------------------------------- #
-def _write_xlsx_safely(df, xlsx_path, max_rows_per_sheet=1_000_000):
-    """Write `df` to `.xlsx`, splitting across multiple sheets if `len(df) > 1,000,000`."""
+def _write_xlsx_safely(df, xlsx_path, max_rows_per_sheet=1_000_000, chunk_rows=25_000):
+    """Stream `df` to `.xlsx` via `openpyxl` `write_only=True` mode (O(1) memory),
+    splitting across multiple sheets if `len(df) > max_rows_per_sheet`.
+    """
+    import openpyxl
+
+    wb = openpyxl.Workbook(write_only=True)
     n_rows = len(df)
-    with pd.ExcelWriter(str(xlsx_path), engine="openpyxl") as writer:
-        if n_rows <= max_rows_per_sheet:
-            df.to_excel(writer, sheet_name="Buildings", index=False)
-        else:
-            n_Parts = (n_rows + max_rows_per_sheet - 1) // max_rows_per_sheet
-            for i in range(n_Parts):
-                start = i * max_rows_per_sheet
-                end = min(n_rows, (i + 1) * max_rows_per_sheet)
-                df.iloc[start:end].to_excel(
-                    writer, sheet_name=f"Buildings_Part{i + 1}", index=False
-                )
+    header = [str(c) for c in df.columns]
+
+    if n_rows <= max_rows_per_sheet:
+        specs = [("Buildings", 0, n_rows)]
+    else:
+        n_parts = (n_rows + max_rows_per_sheet - 1) // max_rows_per_sheet
+        specs = [
+            (
+                f"Buildings_Part{i + 1}",
+                i * max_rows_per_sheet,
+                min(n_rows, (i + 1) * max_rows_per_sheet),
+            )
+            for i in range(n_parts)
+        ]
+
+    float_cols = {
+        c for c in df.columns if pd.api.types.is_float_dtype(df[c].dtype)
+    }
+
+    for sheet_name, s_start, s_end in specs:
+        ws = wb.create_sheet(title=sheet_name)
+        ws.append(header)
+        for c_start in range(s_start, s_end, chunk_rows):
+            c_end = min(s_end, c_start + chunk_rows)
+            sub = df.iloc[c_start:c_end]
+            col_lists = []
+            for col_name in df.columns:
+                vals = sub[col_name].tolist()
+                if col_name in float_cols:
+                    vals = [None if (v != v) else v for v in vals]
+                col_lists.append(vals)
+            for row_tuple in zip(*col_lists):
+                ws.append(list(row_tuple))
+
+    wb.save(str(xlsx_path))
+    wb.close()
 
 
 def process_single_dso(
@@ -1063,6 +1093,52 @@ def process_single_dso(
         f"  Extracted {len(df):,} buildings from {n_grids - len(errors):,} grids in {time.perf_counter() - t0:.2f}s.",
         flush=True,
     )
+
+    return _run_loops_and_save_dso(
+        df=df,
+        dso_short=dso_short,
+        n_grids_ok=n_grids - len(errors),
+        output_dir=output_dir,
+        zensus_100m_all=zensus_100m_all,
+        zensus_1km_all=zensus_1km_all,
+        target_mw=target_mw,
+        w1=w1,
+        w2=w2,
+        w3=w3,
+        imperfection_prob=imperfection_prob,
+        operation_factor=operation_factor,
+        loop3_batch_size=loop3_batch_size,
+        min_dist_m=min_dist_m,
+        norm_percentile=norm_percentile,
+        seed=seed,
+        output_formats=output_formats,
+        t_dso_start=t_dso_start,
+    )
+
+
+def _run_loops_and_save_dso(
+    df,
+    dso_short,
+    n_grids_ok,
+    output_dir,
+    zensus_100m_all,
+    zensus_1km_all,
+    target_mw,
+    w1=DEFAULT_W1,
+    w2=DEFAULT_W2,
+    w3=DEFAULT_W3,
+    imperfection_prob=DEFAULT_IMPERFECTION_PROB,
+    operation_factor=DEFAULT_OPERATION_FACTOR,
+    loop3_batch_size=DEFAULT_LOOP3_BATCH_SIZE,
+    min_dist_m=DEFAULT_MIN_DIST_M,
+    norm_percentile=DEFAULT_NORM_PERCENTILE,
+    seed=DEFAULT_SEED,
+    output_formats=("xlsx",),
+    t_dso_start=None,
+):
+    """Execute Zensus cell matching, Loops 1-3, and output writing on an extracted DSO DataFrame."""
+    if t_dso_start is None:
+        t_dso_start = time.perf_counter()
 
     # ---- Step B: Filter pre-loaded Zensus 2022 100m and 1km counts for cells in this DSO ---- #
     unique_100m = set(df["gitter_id_100m"].unique())
@@ -1215,7 +1291,7 @@ def process_single_dso(
     # Save vertical 2-column summary Excel file (<DSO>_DH_HP_summary.xlsx)
     summary_row = {
         "dso_short": dso_short,
-        "n_grids": n_grids - len(errors),
+        "n_grids": n_grids_ok,
         "total_buildings": total_b,
         "active_lv_buildings": active_lv_b,
         "mv_buildings": int(counts.get(STATUS_MV, 0)),
@@ -1235,10 +1311,12 @@ def process_single_dso(
         "wall_seconds": round(time.perf_counter() - t_dso_start, 2),
     }
     summary_path = os.path.join(output_dir, f"{dso_short}_DH_HP_summary.xlsx")
+    tmp_summary = os.path.join(output_dir, f"{dso_short}_DH_HP_summary.inprogress.xlsx")
     df_summary_vert = pd.DataFrame(
         list(summary_row.items()), columns=["Metric", "Value"]
     )
-    df_summary_vert.to_excel(summary_path, sheet_name="Summary", index=False)
+    df_summary_vert.to_excel(tmp_summary, sheet_name="Summary", index=False)
+    os.replace(tmp_summary, summary_path)
 
     print(
         f"  Saved {dso_short} outputs ({time.perf_counter() - t_dso_start:.2f}s total): "
@@ -1246,6 +1324,298 @@ def process_single_dso(
         flush=True,
     )
     return summary_row
+
+
+# --------------------------------------------------------------------------- #
+# ---------------- Pre-Extracted Table Loader (--from-table) ---------------- #
+# --------------------------------------------------------------------------- #
+_TABLE_STR_COLS = (
+    "dso_short",
+    "grid_index",
+    "grid_filename",
+    "type",
+    "use",
+    "constructi",
+    "heating_type",
+    "gitter_id_100m",
+    "gitter_id_1km",
+)
+_TABLE_INT_COLS = ("regio7", "bus")
+_TABLE_FLOAT_COLS = (
+    "vertice_id",
+    "retrofit",
+    "houses_per_building",
+    "occupants",
+    "area",
+    "floors",
+    "total_area",
+    "residential_floor_area",
+    "nonresidential_floor_area",
+    "lat",
+    "lon",
+    "x_3035",
+    "y_3035",
+    "peak_elec_load_kw",
+    "total_elec_energy_kwh",
+    "peak_space_heat_load_kw",
+    "total_space_heat_energy_kwh",
+    "peak_water_heat_load_kw",
+    "total_water_heat_energy_kwh",
+    "peak_total_heat_load_kw",
+    "total_heat_demand_kwh",
+    "Nutzwärmenergie/(Fläche*floors)",
+    "peak_heat_elec_equiv_kw",
+    "total_heat_elec_equiv_kwh",
+    "inferred_hp_hr_cap_kw",
+    "inferred_hp_hr_cap_adj_kw",
+)
+
+
+def load_extracted_dso_table(
+    table_path,
+    operation_factor=DEFAULT_OPERATION_FACTOR,
+    res_area_share=DEFAULT_RES_AREA_SHARE,
+    limit=0,
+):
+    """Load an existing `<DSO>_buildings_DH_HP_assignment.(xlsx|csv|csv.gz|h5)` table,
+    normalize types, recompute `is_residential_70pct` and `inferred_hp_hr_cap_adj_kw`,
+    and reset `heat_source_assignment` to its pre-loop state (`HP` vs. `MV building`).
+    """
+    p = str(table_path)
+    if p.endswith(".xlsx"):
+        import openpyxl
+
+        wb = openpyxl.load_workbook(p, read_only=True, data_only=True)
+        header = None
+        chunks = []
+        batch = []
+        for sheet_name in wb.sheetnames:
+            ws = wb[sheet_name]
+            row_iter = ws.iter_rows(values_only=True)
+            try:
+                sheet_header = ["" if h is None else str(h) for h in next(row_iter)]
+            except StopIteration:
+                continue
+            if header is None:
+                header = sheet_header
+            for row in row_iter:
+                batch.append(row)
+                if len(batch) >= 100_000:
+                    chunks.append(pd.DataFrame(batch, columns=header))
+                    batch.clear()
+        if batch and header is not None:
+            chunks.append(pd.DataFrame(batch, columns=header))
+            batch.clear()
+        wb.close()
+        if header is None:
+            raise ValueError(f"Workbook '{p}' contains no header row.")
+        df = pd.concat(chunks, ignore_index=True) if chunks else pd.DataFrame(columns=header)
+        del chunks
+        gc.collect()
+    elif p.endswith(".csv") or p.endswith(".csv.gz"):
+        str_dtypes = {c: str for c in _TABLE_STR_COLS + ("plz", "heat_source_assignment")}
+        df = pd.read_csv(p, dtype=str_dtypes, low_memory=False)
+    elif p.endswith(".h5"):
+        with pd.HDFStore(p, mode="r") as store:
+            df = store["buildings"].copy()
+    else:
+        raise ValueError(f"Unsupported table format: '{p}'")
+
+    for col in _TABLE_STR_COLS:
+        if col in df.columns:
+            df[col] = df[col].where(df[col].notna(), "").astype(str)
+    if "grid_index" in df.columns:
+        df["grid_index"] = df["grid_index"].map(
+            lambda s: s.zfill(5) if s.isdigit() and len(s) < 5 else s
+        )
+    if "plz" in df.columns:
+        df["plz"] = (
+            df["plz"]
+            .where(df["plz"].notna(), "")
+            .astype(str)
+            .map(lambda s: s.zfill(5) if s else "")
+        )
+    for col in _TABLE_INT_COLS:
+        if col in df.columns:
+            df[col] = pd.to_numeric(df[col], errors="coerce").fillna(-1).astype(np.int64)
+    for col in _TABLE_FLOAT_COLS:
+        if col in df.columns:
+            df[col] = pd.to_numeric(df[col], errors="coerce").astype(np.float64)
+
+    if "in_service" in df.columns:
+        df["in_service"] = np.array(
+            [
+                (str(v).strip().lower() in ("true", "1"))
+                if not isinstance(v, (bool, np.bool_))
+                else bool(v)
+                for v in df["in_service"]
+            ],
+            dtype=bool,
+        )
+
+    if limit and int(limit) > 0 and "grid_index" in df.columns:
+        keep_grids = sorted(df["grid_index"].unique())[: int(limit)]
+        df = df[df["grid_index"].isin(set(keep_grids))].copy()
+
+    # Determine active LV status & reset heat_source_assignment before Loops 1-3
+    if {"in_service", "total_heat_demand_kwh", "total_area"}.issubset(df.columns):
+        is_active_lv = (
+            df["in_service"].to_numpy(dtype=bool)
+            & (df["total_heat_demand_kwh"].fillna(0.0).to_numpy(dtype=np.float64) > 0.0)
+            & (df["total_area"].fillna(0.0).to_numpy(dtype=np.float64) > 0.0)
+        )
+    elif "heat_source_assignment" in df.columns:
+        is_active_lv = (df["heat_source_assignment"].astype(str) != STATUS_MV).to_numpy(dtype=bool)
+    else:
+        is_active_lv = np.ones(len(df), dtype=bool)
+
+    total_area = df["total_area"].fillna(0.0).to_numpy(dtype=np.float64)
+    res_area = df["residential_floor_area"].fillna(0.0).to_numpy(dtype=np.float64)
+    df["is_residential_70pct"] = res_area >= (float(res_area_share) * total_area - 1e-9)
+
+    if "inferred_hp_hr_cap_kw" in df.columns:
+        inf_raw = np.where(
+            is_active_lv,
+            df["inferred_hp_hr_cap_kw"].fillna(0.0).to_numpy(dtype=np.float64),
+            0.0,
+        )
+        df["inferred_hp_hr_cap_kw"] = inf_raw
+        df["inferred_hp_hr_cap_adj_kw"] = inf_raw * float(operation_factor)
+
+    df["heat_source_assignment"] = np.where(is_active_lv, STATUS_HP, STATUS_MV)
+
+    # Sort deterministically by grid_index, bus, vertice_id so RNG sampling is 100% reproducible
+    df.sort_values(
+        by=["grid_index", "bus", "vertice_id"],
+        ascending=[True, True, True],
+        inplace=True,
+        kind="mergesort",
+    )
+    df.reset_index(drop=True, inplace=True)
+    return df
+
+
+def discover_dso_table_files(source_path, dso_filter=None):
+    """Discover `<DSO>_buildings_DH_HP_assignment.(h5|csv.gz|csv|xlsx)` file(s) from a
+    file path or directory. Returns a list of `(dso_hint, table_path)` tuples.
+    """
+    if os.path.isfile(source_path):
+        base = os.path.basename(source_path)
+        dso_hint = (
+            base.split("_buildings_DH_HP_assignment")[0]
+            if "_buildings_DH_HP_assignment" in base
+            else ""
+        )
+        return [(dso_hint, source_path)]
+
+    if not os.path.isdir(source_path):
+        return []
+
+    ext_priority = (".h5", ".csv.gz", ".csv", ".xlsx")
+    found_by_prefix = {}
+    with os.scandir(source_path) as it:
+        for entry in it:
+            if not entry.is_file() or ".inprogress." in entry.name:
+                continue
+            marker = "_buildings_DH_HP_assignment"
+            if marker not in entry.name:
+                continue
+            prefix, ext = entry.name.split(marker, 1)
+            if ext not in ext_priority:
+                continue
+            prev = found_by_prefix.get(prefix)
+            if prev is None or ext_priority.index(ext) < ext_priority.index(prev[0]):
+                found_by_prefix[prefix] = (ext, entry.path)
+
+    results = []
+    for prefix in sorted(found_by_prefix.keys()):
+        _, full_path = found_by_prefix[prefix]
+        if dso_filter is not None and prefix not in dso_filter:
+            # Legacy UNKNOWN_buildings_DH_HP_assignment.xlsx actually contains Nrgie
+            if not (prefix == "UNKNOWN" and "Nrgie" in dso_filter):
+                continue
+        results.append((prefix, full_path))
+    return results
+
+
+def process_single_dso_from_table(
+    dso_hint,
+    table_path,
+    output_dir,
+    zensus_100m_all,
+    zensus_1km_all,
+    target_mw_override=None,
+    w1=DEFAULT_W1,
+    w2=DEFAULT_W2,
+    w3=DEFAULT_W3,
+    imperfection_prob=DEFAULT_IMPERFECTION_PROB,
+    res_area_share=DEFAULT_RES_AREA_SHARE,
+    operation_factor=DEFAULT_OPERATION_FACTOR,
+    loop3_batch_size=DEFAULT_LOOP3_BATCH_SIZE,
+    min_dist_m=DEFAULT_MIN_DIST_M,
+    norm_percentile=DEFAULT_NORM_PERCENTILE,
+    seed=DEFAULT_SEED,
+    limit=0,
+    output_formats=("xlsx",),
+):
+    """Re-run Loops 1, 2, and 3 directly from a pre-extracted DSO building table."""
+    t_dso_start = time.perf_counter()
+    print(f"\nLoading pre-extracted building table: {table_path} ...", flush=True)
+    df = load_extracted_dso_table(
+        table_path=table_path,
+        operation_factor=operation_factor,
+        res_area_share=res_area_share,
+        limit=limit,
+    )
+    if df.empty:
+        print(f"  ERROR: Table '{table_path}' is empty.", file=sys.stderr)
+        return None
+
+    # Resolve canonical dso_short from table column (fixes legacy UNKNOWN -> Nrgie)
+    col_dsos = [s for s in df["dso_short"].unique() if s and s != "UNKNOWN"] if "dso_short" in df.columns else []
+    dso_short = col_dsos[0] if len(col_dsos) == 1 else (dso_hint or "UNKNOWN")
+    df["dso_short"] = dso_short
+
+    n_grids = int(df["grid_index"].nunique()) if "grid_index" in df.columns else 0
+    target_mw = (
+        float(target_mw_override)
+        if target_mw_override is not None
+        else float(DSO_TARGET_HP_HR_MW.get(dso_short, 0.0))
+    )
+
+    print(
+        f"{'=' * 76}\n"
+        f"DSO: {dso_short} (from table) | Grids: {n_grids:,} | Buildings: {len(df):,} | "
+        f"Target 2045 HP+HR Capacity: {target_mw:.2f} MW\n"
+        f"Weights: w1={w1}, w2={w2}, w3={w3} | Norm percentile: p{norm_percentile:g} (capped at 1.0) | "
+        f"min_dist_m={min_dist_m:g}m\n"
+        f"Imperfection prob: {imperfection_prob:.2f} | "
+        f"Operation factor: {operation_factor} | Loop 3 batch x={loop3_batch_size}\n"
+        f"{'=' * 76}\n"
+        f"  Loaded & normalized {len(df):,} buildings in {time.perf_counter() - t_dso_start:.2f}s.",
+        flush=True,
+    )
+
+    return _run_loops_and_save_dso(
+        df=df,
+        dso_short=dso_short,
+        n_grids_ok=n_grids,
+        output_dir=output_dir,
+        zensus_100m_all=zensus_100m_all,
+        zensus_1km_all=zensus_1km_all,
+        target_mw=target_mw,
+        w1=w1,
+        w2=w2,
+        w3=w3,
+        imperfection_prob=imperfection_prob,
+        operation_factor=operation_factor,
+        loop3_batch_size=loop3_batch_size,
+        min_dist_m=min_dist_m,
+        norm_percentile=norm_percentile,
+        seed=seed,
+        output_formats=output_formats,
+        t_dso_start=t_dso_start,
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -1303,7 +1673,19 @@ def main():
     parser.add_argument(
         "--input-dir",
         default=DEFAULT_INPUT_DIR,
-        help=f"Directory containing *_DmdAllocated.h5 files (default: {DEFAULT_INPUT_DIR}).",
+        help=f"Directory containing *_DmdAllocated.h5 files (or pre-extracted tables with --from-table; default: {DEFAULT_INPUT_DIR}).",
+    )
+    parser.add_argument(
+        "--from-table",
+        nargs="?",
+        const=True,
+        default=None,
+        metavar="PATH_OR_DIR",
+        help=(
+            "Re-run Loops 1-3 locally from pre-extracted <DSO>_buildings_DH_HP_assignment.(xlsx|csv|csv.gz|h5) "
+            "tables instead of reading raw HDF5 grids. Optionally pass a table file or directory "
+            "(defaults to --input-dir, or ./results if --input-dir is unset)."
+        ),
     )
     parser.add_argument(
         "--output-dir",
@@ -1401,16 +1783,93 @@ def main():
     )
     args = parser.parse_args()
 
-    if not os.path.isdir(args.input_dir):
-        print(f"ERROR: Input directory does not exist: {args.input_dir}", file=sys.stderr)
-        sys.exit(1)
-
     dso_filter = (
         None
         if args.dso.upper() == "ALL"
         else {s.strip() for s in args.dso.split(",") if s.strip()}
     )
     output_formats = tuple(f.strip().lower() for f in args.format.split(",") if f.strip())
+
+    # ---- Mode 1: Re-run from pre-extracted table(s) (--from-table) ---- #
+    if args.from_table is not None:
+        if isinstance(args.from_table, str):
+            table_source = args.from_table
+        elif args.input_dir != DEFAULT_INPUT_DIR or os.path.isdir(args.input_dir):
+            table_source = args.input_dir
+        else:
+            table_source = str(SCRIPT_DIR / "results")
+
+        if not os.path.exists(table_source):
+            print(f"ERROR: Table path or directory does not exist: {table_source}", file=sys.stderr)
+            sys.exit(1)
+
+        output_dir = args.output_dir
+        if output_dir == DEFAULT_OUTPUT_DIR and not os.path.isdir("/dss"):
+            output_dir = (
+                os.path.dirname(os.path.abspath(table_source))
+                if os.path.isfile(table_source)
+                else table_source
+            )
+
+        table_targets = discover_dso_table_files(table_source, dso_filter=dso_filter)
+        if not table_targets:
+            print(
+                f"ERROR: No matching '*_buildings_DH_HP_assignment.*' tables found in '{table_source}' for DSO='{args.dso}'.",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+
+        t_z = time.perf_counter()
+        print("Loading Zensus 2022 100m and 1km district heating tables...", flush=True)
+        zensus_100m_all = load_zensus_dh_lookup(args.zensus_100m, "GITTER_ID_100m")
+        zensus_1km_all = load_zensus_dh_lookup(args.zensus_1km, "GITTER_ID_1km")
+        print(
+            f"Loaded Zensus tables in {time.perf_counter() - t_z:.2f}s "
+            f"(100m DH>0 cells: {len(zensus_100m_all):,}; 1km DH>0 cells: {len(zensus_1km_all):,}).",
+            flush=True,
+        )
+
+        summaries = []
+        for dso_hint, tbl_path in table_targets:
+            row = process_single_dso_from_table(
+                dso_hint=dso_hint,
+                table_path=tbl_path,
+                output_dir=output_dir,
+                zensus_100m_all=zensus_100m_all,
+                zensus_1km_all=zensus_1km_all,
+                target_mw_override=args.target_mw,
+                w1=args.w1,
+                w2=args.w2,
+                w3=args.w3,
+                imperfection_prob=args.imperfection_prob,
+                res_area_share=args.res_area_share,
+                operation_factor=args.operation_factor,
+                loop3_batch_size=args.loop3_batch_size,
+                min_dist_m=args.min_dist_m,
+                norm_percentile=args.norm_percentile,
+                seed=args.seed,
+                limit=args.limit,
+                output_formats=output_formats,
+            )
+            if row is not None:
+                summaries.append(row)
+
+        if len(summaries) > 1:
+            all_sum_path = os.path.join(output_dir, "ALL_DSOs_DH_HP_summary.xlsx")
+            df_all_sum = (
+                pd.DataFrame(summaries)
+                .set_index("dso_short")
+                .T.reset_index()
+                .rename(columns={"index": "Metric"})
+            )
+            df_all_sum.to_excel(all_sum_path, sheet_name="Summary", index=False)
+            print(f"\nSaved combined multi-DSO summary to: {all_sum_path}", flush=True)
+        return
+
+    # ---- Mode 2: Standard HDF5 grid extraction ---- #
+    if not os.path.isdir(args.input_dir):
+        print(f"ERROR: Input directory does not exist: {args.input_dir}", file=sys.stderr)
+        sys.exit(1)
 
     by_dso = discover_dso_grid_files(
         input_dir=args.input_dir,
