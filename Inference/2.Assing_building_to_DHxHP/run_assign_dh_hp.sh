@@ -38,6 +38,8 @@ IMPERFECTION_PROB="${IMPERFECTION_PROB:-0.90}"
 RES_AREA_SHARE="${RES_AREA_SHARE:-0.70}"
 OPERATION_FACTOR="${OPERATION_FACTOR:-1.53}"
 LOOP3_BATCH_SIZE="${LOOP3_BATCH_SIZE:-10}"
+MIN_DIST_M="${MIN_DIST_M:-20.0}"
+NORM_PERCENTILE="${NORM_PERCENTILE:-95.0}"
 SEED="${SEED:-42}"
 LIMIT="${LIMIT:-0}"
 TARGET_MW="${TARGET_MW:-}"
@@ -48,7 +50,7 @@ PARTITION="${PARTITION:-}"
 QOS="${QOS:-__PRESET__}"
 CPUS_PER_TASK="${CPUS_PER_TASK:-}"
 MEM="${MEM:-__PRESET__}"
-WALLTIME="${WALLTIME:-0-02:00:00}"
+WALLTIME="${WALLTIME:-0-06:00:00}"
 
 if [ -n "${SLURM_SUBMIT_DIR:-}" ]; then
   SCRIPT_DIR="$SLURM_SUBMIT_DIR"
@@ -108,6 +110,8 @@ if [ -n "${SLURM_JOB_ID:-}" ]; then
     --res-area-share "$RES_AREA_SHARE"
     --operation-factor "$OPERATION_FACTOR"
     --loop3-batch-size "$LOOP3_BATCH_SIZE"
+    --min-dist-m "$MIN_DIST_M"
+    --norm-percentile "$NORM_PERCENTILE"
     --seed "$SEED"
     --limit "$LIMIT"
     --format "$OUTPUT_FORMAT"
@@ -154,6 +158,8 @@ Options:
   --output-dir PATH          Directory to write per-DSO tables
   --format FMT               Output format(s): csv, csv.gz, xlsx, h5 (default: ${OUTPUT_FORMAT})
   --loop3-batch-size X       Buildings connected per distance update in Loop 3 (default: ${LOOP3_BATCH_SIZE})
+  --min-dist-m M             Minimum distance floor in meters for d_min/d_i (default: ${MIN_DIST_M})
+  --norm-percentile P        Percentile for Q and q_spec normalization, capped at 1.0 (default: ${NORM_PERCENTILE})
   --imperfection-prob P      Sampling probability in Loops 1-3 (default: ${IMPERFECTION_PROB})
   --operation-factor F       Multiplier for inferred HP+HR capacity (default: ${OPERATION_FACTOR})
   --target-mw MW             Optional override for DSO 2045 target HP+HR capacity (MW)
@@ -183,6 +189,10 @@ while [ "$#" -gt 0 ]; do
       OUTPUT_FORMAT="$2"; shift 2 ;;
     --loop3-batch-size)
       LOOP3_BATCH_SIZE="$2"; shift 2 ;;
+    --min-dist-m)
+      MIN_DIST_M="$2"; shift 2 ;;
+    --norm-percentile)
+      NORM_PERCENTILE="$2"; shift 2 ;;
     --imperfection-prob)
       IMPERFECTION_PROB="$2"; shift 2 ;;
     --operation-factor)
@@ -271,7 +281,7 @@ SBATCH_CMD+=(
   --time="$WALLTIME"
   --output="logs/normal/%j_output.log"
   --error="logs/errors/%j_error.log"
-  --export="ALL,DSO_SHORT=${DSO_SHORT},INPUT_DIR=${INPUT_DIR},OUTPUT_DIR=${OUTPUT_DIR},OUTPUT_FORMAT=${OUTPUT_FORMAT},W1=${W1},W2=${W2},W3=${W3},IMPERFECTION_PROB=${IMPERFECTION_PROB},RES_AREA_SHARE=${RES_AREA_SHARE},OPERATION_FACTOR=${OPERATION_FACTOR},LOOP3_BATCH_SIZE=${LOOP3_BATCH_SIZE},SEED=${SEED},LIMIT=${LIMIT},TARGET_MW=${TARGET_MW}"
+  --export="ALL,DSO_SHORT=${DSO_SHORT},INPUT_DIR=${INPUT_DIR},OUTPUT_DIR=${OUTPUT_DIR},OUTPUT_FORMAT=${OUTPUT_FORMAT},W1=${W1},W2=${W2},W3=${W3},IMPERFECTION_PROB=${IMPERFECTION_PROB},RES_AREA_SHARE=${RES_AREA_SHARE},OPERATION_FACTOR=${OPERATION_FACTOR},LOOP3_BATCH_SIZE=${LOOP3_BATCH_SIZE},MIN_DIST_M=${MIN_DIST_M},NORM_PERCENTILE=${NORM_PERCENTILE},SEED=${SEED},LIMIT=${LIMIT},TARGET_MW=${TARGET_MW}"
   "$SCRIPT_PATH"
 )
 

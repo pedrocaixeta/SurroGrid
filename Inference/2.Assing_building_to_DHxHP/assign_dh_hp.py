@@ -12,16 +12,19 @@ heat sources with the German Netzausbauplan (NAP 2045) scenario:
 
 - Suitability score for candidate building `i` in an area:
     S_i = w1 * (d_min / d_i)
-        + w2 * (Q_i / Q_max)
-        + w3 * (q_spec_i / q_spec_max)
+        + w2 * min(1.0, Q_i / Q_ref)
+        + w3 * min(1.0, q_spec_i / q_spec_ref)
   where:
     - `w1 = 0.65`, `w2 = 0.25`, `w3 = 0.10`
-    - `d_i = max(1.0, distance_in_meters_to_nearest_DH_building_in_area)`
+    - `d_i = max(min_dist_m, distance_in_meters_to_nearest_DH_building_in_area)`
     - `d_min = min(d_j across all remaining candidate buildings j in area)`
     - When seeding an area that currently has 0 DH-connected buildings, the
       distance term (`w1 * ...`) is set to `0.0` for all candidates.
-    - `Q_i` is the building's annual total heat demand (`space_heat + water_heat`, kWh).
-    - `q_spec_i` is `Q_i / (area * floors)` (kWh / m2).
+    - `Q_i` is the building's annual total heat demand (`space_heat + water_heat`, kWh),
+      normalized by `Q_ref = percentile(Q_area, 95)` and capped at `1.0` so extreme
+      outliers do not crush Term 2 toward 0.
+    - `q_spec_i` is `Q_i / (area * floors)` (kWh / m2), normalized by
+      `q_spec_ref = percentile(q_spec_area, 95)` and capped at `1.0`.
 
 - Loop 1 (100m x 100m Zensus 2022 rasters with `Fernwaerme > 0`):
   - Only considers active LV residential buildings (`residential_floor_area >= 0.7 * floors * area`).
@@ -109,7 +112,8 @@ DEFAULT_IMPERFECTION_PROB = 0.90
 DEFAULT_RES_AREA_SHARE = 0.70
 DEFAULT_OPERATION_FACTOR = 1.53
 DEFAULT_LOOP3_BATCH_SIZE = 10
-DEFAULT_MIN_DIST_M = 1.0
+DEFAULT_MIN_DIST_M = 20.0
+DEFAULT_NORM_PERCENTILE = 95.0
 DEFAULT_SEED = 42
 
 # 2045 Predicted Installed HP + HR Capacity Targets (MW) per DSO
@@ -327,7 +331,7 @@ def _parse_filename_metadata(filename):
     x_reg = np.nan
     y_reg = np.nan
 
-    if len(parts) >= 4 and not parts[1].startswith("N"):
+    if len(parts) >= 4 and not re.match(r"^N\d+E\d+$", parts[1]):
         dso_short = parts[1]
         coord_tok = parts[2]
         plz = parts[3]
@@ -660,6 +664,7 @@ def _run_raster_loop(
     imperfection_prob,
     min_dist_m,
     rng,
+    norm_percentile=DEFAULT_NORM_PERCENTILE,
 ):
     """Execute Loop 1 (100m rasters) or Loop 2 (1km rasters) in-place on `df`.
 
@@ -712,15 +717,25 @@ def _run_raster_loop(
         if not cand_pos:
             continue
 
-        # Reference maxima across all active LV buildings in this raster area
-        q_max = float(np.max(q_arr[area_pos]))
-        q_spec_max = float(np.max(q_spec_arr[area_pos]))
-        if q_max <= 0.0 or q_spec_max <= 0.0:
+        # Reference scales across all active LV buildings in this raster area
+        # (95th percentile by default, capped at 1.0 so extreme outliers do not crush Terms 2 & 3)
+        q_area = q_arr[area_pos]
+        q_spec_area = q_spec_arr[area_pos]
+        q_ref = float(np.percentile(q_area, norm_percentile)) if norm_percentile < 100.0 else float(np.max(q_area))
+        if q_ref <= 0.0:
+            q_ref = float(np.max(q_area))
+        q_spec_ref = float(np.percentile(q_spec_area, norm_percentile)) if norm_percentile < 100.0 else float(np.max(q_spec_area))
+        if q_spec_ref <= 0.0:
+            q_spec_ref = float(np.max(q_spec_area))
+        if q_ref <= 0.0 or q_spec_ref <= 0.0:
             continue
 
         while synthetic_connections < target_conn and len(cand_pos) > 0:
             c_idx = np.asarray(cand_pos, dtype=np.int64)
-            static_score = w2 * (q_arr[c_idx] / q_max) + w3 * (q_spec_arr[c_idx] / q_spec_max)
+            static_score = (
+                w2 * np.minimum(1.0, q_arr[c_idx] / q_ref)
+                + w3 * np.minimum(1.0, q_spec_arr[c_idx] / q_spec_ref)
+            )
 
             if len(dh_pos) > 0:
                 dh_idx = np.asarray(dh_pos, dtype=np.int64)
@@ -781,6 +796,7 @@ def _run_loop3_dso_capacity(
     batch_size_x,
     min_dist_m,
     rng,
+    norm_percentile=DEFAULT_NORM_PERCENTILE,
 ):
     """Execute Loop 3 across the entire DSO until inferred HP+HR capacity <= target_cap_mw.
 
@@ -815,20 +831,27 @@ def _run_loop3_dso_capacity(
             "iterations": 0,
         }
 
-    # Reference maxima across all active LV buildings in the DSO
+    # Reference scales across all active LV buildings in the DSO
+    # (95th percentile by default, capped at 1.0 so extreme outliers do not crush Terms 2 & 3)
     active_lv_mask = status_arr != STATUS_MV
-    q_max = float(np.max(q_arr[active_lv_mask]))
-    q_spec_max = float(np.max(q_spec_arr[active_lv_mask]))
+    q_active = q_arr[active_lv_mask]
+    q_spec_active = q_spec_arr[active_lv_mask]
+    q_ref = float(np.percentile(q_active, norm_percentile)) if norm_percentile < 100.0 else float(np.max(q_active))
+    if q_ref <= 0.0:
+        q_ref = float(np.max(q_active))
+    q_spec_ref = float(np.percentile(q_spec_active, norm_percentile)) if norm_percentile < 100.0 else float(np.max(q_spec_active))
+    if q_spec_ref <= 0.0:
+        q_spec_ref = float(np.max(q_spec_active))
 
     cand_x = x_arr[cand_indices]
     cand_y = y_arr[cand_indices]
     cand_q = q_arr[cand_indices]
     cand_cap_kw = cap_adj_arr[cand_indices]
 
-    # Pre-compute static Terms 2 & 3 once for all Loop 3 candidates
+    # Pre-compute static Terms 2 & 3 once for all Loop 3 candidates (capped at 1.0)
     static_s = (
-        w2 * (cand_q / max(q_max, 1e-12))
-        + w3 * (q_spec_arr[cand_indices] / max(q_spec_max, 1e-12))
+        w2 * np.minimum(1.0, cand_q / max(q_ref, 1e-12))
+        + w3 * np.minimum(1.0, q_spec_arr[cand_indices] / max(q_spec_ref, 1e-12))
     )
 
     # Compute initial nearest-DH distance d_i from all DH buildings connected in Loops 1 & 2
@@ -959,6 +982,7 @@ def process_single_dso(
     operation_factor=DEFAULT_OPERATION_FACTOR,
     loop3_batch_size=DEFAULT_LOOP3_BATCH_SIZE,
     min_dist_m=DEFAULT_MIN_DIST_M,
+    norm_percentile=DEFAULT_NORM_PERCENTILE,
     seed=DEFAULT_SEED,
     output_formats=("xlsx",),
 ):
@@ -974,7 +998,9 @@ def process_single_dso(
     print(
         f"\n{'=' * 76}\n"
         f"DSO: {dso_short} | Grids: {n_grids} | Target 2045 HP+HR Capacity: {target_mw:.2f} MW\n"
-        f"Weights: w1={w1}, w2={w2}, w3={w3} | Imperfection prob: {imperfection_prob:.2f} | "
+        f"Weights: w1={w1}, w2={w2}, w3={w3} | Norm percentile: p{norm_percentile:g} (capped at 1.0) | "
+        f"min_dist_m={min_dist_m:g}m\n"
+        f"Imperfection prob: {imperfection_prob:.2f} | "
         f"Operation factor: {operation_factor} | Loop 3 batch x={loop3_batch_size}\n"
         f"{'=' * 76}",
         flush=True,
@@ -1067,6 +1093,7 @@ def process_single_dso(
         imperfection_prob=imperfection_prob,
         min_dist_m=min_dist_m,
         rng=rng,
+        norm_percentile=norm_percentile,
     )
     print(
         f"  [Loop 1 - 100m] Finished in {time.perf_counter() - t_l1:.2f}s | "
@@ -1090,6 +1117,7 @@ def process_single_dso(
         imperfection_prob=imperfection_prob,
         min_dist_m=min_dist_m,
         rng=rng,
+        norm_percentile=norm_percentile,
     )
     print(
         f"  [Loop 2 - 1km ] Finished in {time.perf_counter() - t_l2:.2f}s | "
@@ -1110,6 +1138,7 @@ def process_single_dso(
         batch_size_x=loop3_batch_size,
         min_dist_m=min_dist_m,
         rng=rng,
+        norm_percentile=norm_percentile,
     )
     print(
         f"  [Loop 3 - DSO ] Finished in {time.perf_counter() - t_l3:.2f}s | "
@@ -1183,7 +1212,7 @@ def process_single_dso(
         os.replace(tmp_h5, h5_out)
         saved_paths.append(h5_out)
 
-    # Save compact one-row summary CSV for quick inspection
+    # Save vertical 2-column summary Excel file (<DSO>_DH_HP_summary.xlsx)
     summary_row = {
         "dso_short": dso_short,
         "n_grids": n_grids - len(errors),
@@ -1205,8 +1234,11 @@ def process_single_dso(
         "final_hp_hr_cap_adj_mw": round(stats_l3["final_hp_hr_mw"], 4),
         "wall_seconds": round(time.perf_counter() - t_dso_start, 2),
     }
-    summary_path = os.path.join(output_dir, f"{dso_short}_DH_HP_summary.csv")
-    pd.DataFrame([summary_row]).to_csv(summary_path, index=False)
+    summary_path = os.path.join(output_dir, f"{dso_short}_DH_HP_summary.xlsx")
+    df_summary_vert = pd.DataFrame(
+        list(summary_row.items()), columns=["Metric", "Value"]
+    )
+    df_summary_vert.to_excel(summary_path, sheet_name="Summary", index=False)
 
     print(
         f"  Saved {dso_short} outputs ({time.perf_counter() - t_dso_start:.2f}s total): "
@@ -1333,6 +1365,18 @@ def main():
         help=f"Number of buildings (x) connected per distance update in Loop 3 (default: {DEFAULT_LOOP3_BATCH_SIZE}).",
     )
     parser.add_argument(
+        "--min-dist-m",
+        type=float,
+        default=DEFAULT_MIN_DIST_M,
+        help=f"Minimum distance floor in meters for d_min/d_i (default: {DEFAULT_MIN_DIST_M}).",
+    )
+    parser.add_argument(
+        "--norm-percentile",
+        type=float,
+        default=DEFAULT_NORM_PERCENTILE,
+        help=f"Percentile used to normalize Q and q_spec with values capped at 1.0 (default: {DEFAULT_NORM_PERCENTILE}; use 100 for raw max).",
+    )
+    parser.add_argument(
         "--target-mw",
         type=float,
         default=None,
@@ -1410,6 +1454,8 @@ def main():
             res_area_share=args.res_area_share,
             operation_factor=args.operation_factor,
             loop3_batch_size=args.loop3_batch_size,
+            min_dist_m=args.min_dist_m,
+            norm_percentile=args.norm_percentile,
             seed=args.seed,
             output_formats=output_formats,
         )
@@ -1417,8 +1463,14 @@ def main():
             summaries.append(row)
 
     if len(summaries) > 1:
-        all_sum_path = os.path.join(args.output_dir, "ALL_DSOs_DH_HP_summary.csv")
-        pd.DataFrame(summaries).to_csv(all_sum_path, index=False)
+        all_sum_path = os.path.join(args.output_dir, "ALL_DSOs_DH_HP_summary.xlsx")
+        df_all_sum = (
+            pd.DataFrame(summaries)
+            .set_index("dso_short")
+            .T.reset_index()
+            .rename(columns={"index": "Metric"})
+        )
+        df_all_sum.to_excel(all_sum_path, sheet_name="Summary", index=False)
         print(f"\nSaved combined multi-DSO summary to: {all_sum_path}", flush=True)
 
 

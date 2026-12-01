@@ -25,10 +25,10 @@ Because of disk quota constraints on LRZ DSS, this step does **not** duplicate t
 2. **Suitability Score (`S_i`):**
    ```text
    S_i = w1 * (d_min / d_i)
-       + w2 * (Q_i / Q_max)
-       + w3 * (q_spec_i / q_spec_max)
+       + w2 * min(1.0, Q_i / Q_p95)
+       + w3 * min(1.0, q_spec_i / q_spec_p95)
    ```
-   with `w1 = 0.65`, `w2 = 0.25`, `w3 = 0.10`, `d_i = max(1.0 m, dist_to_nearest_DH_building_in_area)`, and `d_min = min(d_i across active candidates in area)`. When seeding an area with `0` existing DH buildings, the distance term (`w1 * ...`) is `0`.
+   with `w1 = 0.65`, `w2 = 0.25`, `w3 = 0.10`, `d_i = max(min_dist_m, dist_to_nearest_DH_building_in_area)` (`--min-dist-m`, default `20.0 m`), `d_min = min(d_i across active candidates in area)`, and 95th-percentile normalization (`--norm-percentile 95`, capped at `1.0`) so extreme outliers do not crush Terms 2 & 3 toward `0`. When seeding an area with `0` existing DH buildings, the distance term (`w1 * ...`) is `0`.
 3. **Loop 1 (`100m x 100m` Zensus 2022 Rasters with `Fernwaerme > 0`):**
    - Considers active LV residential buildings (`residential_floor_area >= 0.7 * floors * area`).
    - Iterates through candidates in descending `S_i` order, sampling DH connection with `90%` probability (`--imperfection-prob 0.90`).
@@ -92,8 +92,8 @@ python3 assign_dh_hp.py ALL --input-dir Grids_for_testing --output-dir Grids_for
 
 Written to `OUTPUT_DIR` (default `/dss/dssfs05/lwp-dss-0003/pn98cu/pn98cu-dss-0001/PedroC/INFERENCE/Step_by_Step/2.DH_assigned`):
 - `<DSO>_buildings_DH_HP_assignment.xlsx` (default; or `.csv` / `.csv.gz` / `.h5` if specified via `--format`)
-- `<DSO>_DH_HP_summary.csv` (one-row summary with building counts, DH share %, and initial/target/final HP+HR MW capacities)
-- `ALL_DSOs_DH_HP_summary.csv` (combined summary table when running multiple DSOs)
+- `<DSO>_DH_HP_summary.xlsx` (two-column vertical summary table `Metric | Value` with building counts, DH share %, and initial/target/final HP+HR MW capacities)
+- `ALL_DSOs_DH_HP_summary.xlsx` (combined vertical summary table with `Metric` rows and one column per DSO when running multiple DSOs)
 
 ### Key Columns in `<DSO>_buildings_DH_HP_assignment`:
 - **Grid & Building Info:** `dso_short`, `grid_index`, `grid_filename`, `plz`, `regio7`, `bus`, `vertice_id`, `type`, `use`, `constructi`, `retrofit`, `heating_type`, `houses_per_building`, `occupants`, `area`, `floors`, `total_area`, `residential_floor_area`, `nonresidential_floor_area`, `is_residential_70pct`, `in_service`
