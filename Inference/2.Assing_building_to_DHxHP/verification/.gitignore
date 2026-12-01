@@ -1,0 +1,6 @@
+# Ignore cached basemap tiles, SLURM logs, and generated verification PNGs
+tile_cache/
+logs/
+maps/
+__pycache__/
+*.pyc
