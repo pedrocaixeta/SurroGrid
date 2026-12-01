@@ -7,3 +7,6 @@ logs/normal/*
 !logs/normal/.gitkeep
 logs/errors/*
 !logs/errors/.gitkeep
+
+# Ignore HDF5 prediction outputs
+*.h5
