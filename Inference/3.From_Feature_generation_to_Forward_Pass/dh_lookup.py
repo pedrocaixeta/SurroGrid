@@ -14,6 +14,7 @@ Because DSO `.xlsx` files can be hundreds of MB (e.g., nVNB = 373 MB), this load
 
 import os
 from pathlib import Path
+import re
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -71,36 +72,50 @@ def find_dh_assignment_file(dh_dir, dso_short):
 
 
 def _read_xlsx_minimal_openpyxl(xlsx_path):
-    """Stream ONLY the 4 required columns from an `.xlsx` file using openpyxl read_only mode."""
+    """Stream ONLY the 4 required columns across ALL worksheets of an `.xlsx` file.
+
+    Large DSOs (>1,000,000 buildings, e.g., nVNB and ByWrk) are split by Step 2
+    across multiple sheets (`Buildings_Part1`, `Buildings_Part2`, ...) inside a
+    single workbook, so every worksheet must be read.
+    """
     import openpyxl
 
     wb = openpyxl.load_workbook(str(xlsx_path), read_only=True, data_only=True)
     try:
-        ws = wb.active
-        rows_iter = ws.iter_rows(values_only=True)
-        header = next(rows_iter, None)
-        if header is None:
-            return pd.DataFrame(columns=list(REQUIRED_COLS))
-
-        col_idx = {str(name).strip(): idx for idx, name in enumerate(header) if name is not None}
-        missing = [c for c in ("bus", "heat_source_assignment") if c not in col_idx]
-        if missing:
-            raise ValueError(f"Missing required column(s) {missing} in '{xlsx_path}'.")
-
-        i_fname = col_idx.get("grid_filename")
-        i_gid = col_idx.get("grid_index")
-        i_bus = col_idx["bus"]
-        i_status = col_idx["heat_source_assignment"]
-
         records = []
-        for row in rows_iter:
-            if row is None:
+        valid_sheets = 0
+
+        for sheet_name in wb.sheetnames:
+            ws = wb[sheet_name]
+            rows_iter = ws.iter_rows(values_only=True)
+            header = next(rows_iter, None)
+            if header is None:
                 continue
-            fname = row[i_fname] if i_fname is not None and i_fname < len(row) else ""
-            gid = row[i_gid] if i_gid is not None and i_gid < len(row) else ""
-            bus = row[i_bus] if i_bus < len(row) else None
-            status = row[i_status] if i_status < len(row) else ""
-            records.append((fname, gid, bus, status))
+
+            col_idx = {str(name).strip(): idx for idx, name in enumerate(header) if name is not None}
+            missing = [c for c in ("bus", "heat_source_assignment") if c not in col_idx]
+            if missing:
+                continue
+
+            valid_sheets += 1
+            i_fname = col_idx.get("grid_filename")
+            i_gid = col_idx.get("grid_index")
+            i_bus = col_idx["bus"]
+            i_status = col_idx["heat_source_assignment"]
+
+            for row in rows_iter:
+                if row is None:
+                    continue
+                fname = row[i_fname] if i_fname is not None and i_fname < len(row) else ""
+                gid = row[i_gid] if i_gid is not None and i_gid < len(row) else ""
+                bus = row[i_bus] if i_bus < len(row) else None
+                status = row[i_status] if i_status < len(row) else ""
+                records.append((fname, gid, bus, status))
+
+        if valid_sheets == 0:
+            raise ValueError(
+                f"No worksheet with required columns ('bus', 'heat_source_assignment') found in '{xlsx_path}'."
+            )
 
         return pd.DataFrame(records, columns=list(REQUIRED_COLS))
     finally:
@@ -118,8 +133,14 @@ def _col_letters_to_index(ref):
     return idx - 1
 
 
+def _sheet_sort_key(xml_name):
+    """Sort `xl/worksheets/sheet1.xml`, `sheet2.xml`, ..., `sheet10.xml` numerically."""
+    m = re.search(r"sheet(\d+)\.xml$", xml_name)
+    return (0, int(m.group(1))) if m else (1, xml_name)
+
+
 def _read_xlsx_minimal_stdlib(xlsx_path):
-    """Fallback stdlib streaming `.xlsx` reader when `openpyxl` is not installed."""
+    """Fallback stdlib streaming `.xlsx` reader across ALL worksheets when `openpyxl` is absent."""
     ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
     with zipfile.ZipFile(str(xlsx_path), "r") as zf:
         shared_strings = []
@@ -131,60 +152,77 @@ def _read_xlsx_minimal_stdlib(xlsx_path):
                         shared_strings.append(text)
                         elem.clear()
 
-        sheet_name = "xl/worksheets/sheet1.xml"
-        if sheet_name not in zf.namelist():
-            sheets = sorted(n for n in zf.namelist() if n.startswith("xl/worksheets/sheet"))
-            if not sheets:
-                raise ValueError(f"No worksheet XML found in '{xlsx_path}'.")
-            sheet_name = sheets[0]
+        sheets = sorted(
+            (n for n in zf.namelist() if n.startswith("xl/worksheets/sheet") and n.endswith(".xml")),
+            key=_sheet_sort_key,
+        )
+        if not sheets:
+            raise ValueError(f"No worksheet XML found in '{xlsx_path}'.")
 
-        header_map = {}
-        wanted_indices = {}
         records = []
-        is_header = True
+        valid_sheets = 0
 
-        with zf.open(sheet_name) as sf:
-            for _, elem in ET.iterparse(sf, events=("end",)):
-                if elem.tag != f"{ns}row":
-                    continue
-                row_vals = {}
-                for cell in elem.findall(f"{ns}c"):
-                    ref = cell.attrib.get("r", "")
-                    c_idx = _col_letters_to_index(ref) if ref else len(row_vals)
-                    if not is_header and c_idx not in wanted_indices:
+        for sheet_name in sheets:
+            header_map = {}
+            wanted_indices = {}
+            is_header = True
+            sheet_valid = False
+
+            with zf.open(sheet_name) as sf:
+                for _, elem in ET.iterparse(sf, events=("end",)):
+                    if elem.tag != f"{ns}row":
                         continue
-                    c_type = cell.attrib.get("t", "")
-                    if c_type == "inlineStr":
-                        val = "".join(t.text or "" for t in cell.iter(f"{ns}t"))
-                    else:
-                        v_elem = cell.find(f"{ns}v")
-                        if v_elem is None or v_elem.text is None:
-                            val = ""
-                        elif c_type == "s":
-                            val = shared_strings[int(v_elem.text)]
+                    row_vals = {}
+                    for cell in elem.findall(f"{ns}c"):
+                        ref = cell.attrib.get("r", "")
+                        c_idx = _col_letters_to_index(ref) if ref else len(row_vals)
+                        if not is_header and c_idx not in wanted_indices:
+                            continue
+                        c_type = cell.attrib.get("t", "")
+                        if c_type == "inlineStr":
+                            val = "".join(t.text or "" for t in cell.iter(f"{ns}t"))
                         else:
-                            val = v_elem.text
-                    row_vals[c_idx] = val
+                            v_elem = cell.find(f"{ns}v")
+                            if v_elem is None or v_elem.text is None:
+                                val = ""
+                            elif c_type == "s":
+                                val = shared_strings[int(v_elem.text)]
+                            else:
+                                val = v_elem.text
+                        row_vals[c_idx] = val
 
-                if is_header:
-                    header_map = {str(v).strip(): k for k, v in row_vals.items()}
-                    for col in REQUIRED_COLS:
-                        if col in header_map:
-                            wanted_indices[header_map[col]] = col
-                    is_header = False
-                else:
-                    rec = {col: "" for col in REQUIRED_COLS}
-                    for c_idx, col_name in wanted_indices.items():
-                        rec[col_name] = row_vals.get(c_idx, "")
-                    records.append(
-                        (
-                            rec["grid_filename"],
-                            rec["grid_index"],
-                            rec["bus"],
-                            rec["heat_source_assignment"],
+                    if is_header:
+                        header_map = {str(v).strip(): k for k, v in row_vals.items()}
+                        if "bus" not in header_map or "heat_source_assignment" not in header_map:
+                            elem.clear()
+                            break
+                        sheet_valid = True
+                        valid_sheets += 1
+                        for col in REQUIRED_COLS:
+                            if col in header_map:
+                                wanted_indices[header_map[col]] = col
+                        is_header = False
+                    else:
+                        rec = {col: "" for col in REQUIRED_COLS}
+                        for c_idx, col_name in wanted_indices.items():
+                            rec[col_name] = row_vals.get(c_idx, "")
+                        records.append(
+                            (
+                                rec["grid_filename"],
+                                rec["grid_index"],
+                                rec["bus"],
+                                rec["heat_source_assignment"],
+                            )
                         )
-                    )
-                elem.clear()
+                    elem.clear()
+
+            if not sheet_valid:
+                continue
+
+        if valid_sheets == 0:
+            raise ValueError(
+                f"No worksheet with required columns ('bus', 'heat_source_assignment') found in '{xlsx_path}'."
+            )
 
     return pd.DataFrame(records, columns=list(REQUIRED_COLS))
 
