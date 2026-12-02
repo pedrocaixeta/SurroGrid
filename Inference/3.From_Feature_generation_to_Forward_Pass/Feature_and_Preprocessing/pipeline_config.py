@@ -28,7 +28,7 @@ OUTPUT_SUFFIX = "_Features"
 # Frozen training scalers exported once from ts_train.h5 via export_scalers.py
 # Stored alongside the matching .pt checkpoint in ../4.Forward_Pass/
 SCALER_PATH = str(
-    PIPELINE_DIR.parent / "4.Forward_Pass" / "scalers_baseline_mae_maex_HPOfromOct15th.json"
+    PIPELINE_DIR.parent / "Forward_Pass" / "scalers_baseline_mae_maex_HPOfromOct15th.json"
 )
 
 # --------------------------------------------------------------------------- #
