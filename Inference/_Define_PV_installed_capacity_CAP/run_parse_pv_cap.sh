@@ -106,11 +106,15 @@ DRY_RUN=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --preset)        PRESET="$2"; shift 2 ;;
+    --cluster)       CLUSTER="$2"; shift 2 ;;
+    --partition)     PARTITION="$2"; shift 2 ;;
+    --qos)           QOS="$2"; shift 2 ;;
     --input-dir)     INPUT_DIR="$2"; shift 2 ;;
     --output-dir)    OUTPUT_DIR="$2"; shift 2 ;;
     --cpus)          CPUS_PER_TASK="$2"; shift 2 ;;
     --mem)           MEM="$2"; shift 2 ;;
-    --walltime)      WALLTIME="$2"; shift 2 ;;
+    --walltime|--time) WALLTIME="$2"; shift 2 ;;
+    --walltime=*|--time=*) WALLTIME="${1#*=}"; shift ;;
     --limit)         LIMIT="$2"; shift 2 ;;
     --save-per-grid) SAVE_PER_GRID=1; shift ;;
     --dry-run)       DRY_RUN=1; shift ;;
@@ -139,11 +143,18 @@ case "$PRESET" in
     [ "$MEM" = "__PRESET__" ] && MEM=""
     ;;
   cm4_inter)
-    CLUSTER="${CLUSTER:-cm4}"
+    CLUSTER="${CLUSTER:-inter}"
     PARTITION="${PARTITION:-cm4_inter}"
-    [ "$QOS" = "__PRESET__" ] && QOS="cm4_inter"
+    [ "$QOS" = "__PRESET__" ] && QOS=""
     CPUS_PER_TASK="${CPUS_PER_TASK:-56}"
     [ "$MEM" = "__PRESET__" ] && MEM=""
+    ;;
+  serial_std)
+    CLUSTER="${CLUSTER:-serial}"
+    PARTITION="${PARTITION:-serial_std}"
+    [ "$QOS" = "__PRESET__" ] && QOS=""
+    CPUS_PER_TASK="${CPUS_PER_TASK:-8}"
+    [ "$MEM" = "__PRESET__" ] && MEM="16G"
     ;;
   serial_long)
     CLUSTER="${CLUSTER:-serial}"
@@ -153,7 +164,7 @@ case "$PRESET" in
     [ "$MEM" = "__PRESET__" ] && MEM="16G"
     ;;
   *)
-    echo "ERROR: Unknown preset '$PRESET' (use cm4_tiny, cm4_inter, or serial_long)." >&2
+    echo "ERROR: Unknown preset '$PRESET' (use cm4_tiny, cm4_inter, serial_std, or serial_long)." >&2
     exit 1
     ;;
 esac

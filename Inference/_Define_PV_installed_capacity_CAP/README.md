@@ -27,6 +27,16 @@ cd Inference/_Define_PV_installed_capacity_CAP
 ./run_parse_pv_cap.sh ALL
 ```
 
+#### Adapting Cluster, Partition, and Walltime on the Fly
+Presets: `cm4_tiny` *(default, 56 CPUs)*, `cm4_inter` *(`inter` cluster, 56 CPUs)*, `serial_std` *(`serial` cluster, 8 CPUs, `16G`)*, `serial_long` *(`serial` cluster, 8 CPUs, `16G`)*.
+
+CLI overrides: `--preset NAME`, `--time D-HH:MM:SS` (or `--walltime`), `--cluster NAME`, `--partition NAME`, `--qos NAME`, `--cpus N`, `--mem SIZE`, `--limit N`, `--save-per-grid`, `--dry-run`.
+
+```bash
+# Example: run on shared serial_std with 16 CPUs and 30 min walltime
+./run_parse_pv_cap.sh ALL --preset serial_std --cpus 16 --time 0-00:30:00
+```
+
 ### Local smoke test
 ```bash
 python3 parse_pv_capacity.py ALL \
