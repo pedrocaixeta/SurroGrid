@@ -43,11 +43,21 @@ DH_ASSIGNMENT_DIR = (
     "Step_by_Step/2.DH_assigned/"
 )
 
-# Output folder where compact *_Featured_Predicted.h5 files are saved
+# Output folder where compact *_Featured_Predicted.h5 files are saved (default: without legacy tables)
 STORAGE_DIR = (
     "/dss/dssfs05/lwp-dss-0003/pn98cu/pn98cu-dss-0001/PedroC/INFERENCE/"
     "Step_by_Step/3.Featured_and_ForwardPast/"
 )
+
+# Output folder used automatically when running WITH legacy feature tables (`--with-legacy`),
+# unless overridden explicitly via `--output-dir`.
+STORAGE_DIR_WITH_LEGACY = (
+    "/dss/dssfs05/lwp-dss-0003/pn98cu/pn98cu-dss-0001/PedroC/INFERENCE/"
+    "Step_by_Step/3.Featured_and_ForwardPast/Test_withLegacyFeatures_finalPVcap/"
+)
+
+# Default number of randomly selected grids per DSO when `--random-grids` is used without a count
+DEFAULT_RANDOM_GRIDS = 5
 
 # Input suffix to strip/match and output suffix for newly created compact .h5 files
 INPUT_SUFFIX = "_DmdAllocated.h5"
@@ -173,8 +183,9 @@ VMD_SETTINGS = {
 # -------------------------- HDF5 Output Settings --------------------------- #
 # --------------------------------------------------------------------------- #
 # Save legacy (original SurroGrid) raw & scaled features for verification/comparison ONLY.
-# Set False (or pass --no-legacy) once verified to cut output storage nearly in half (~47%).
-SAVE_LEGACY_FEATURES = True
+# Disabled by default to save ~47% storage and skip redundant VMD passes.
+# Enable explicitly via `--with-legacy` (writes to STORAGE_DIR_WITH_LEGACY by default).
+SAVE_LEGACY_FEATURES = False
 
 # New (NAP-adapted) feature tables — used as the actual input to the Forward Pass
 H5_KEY_FEATURES_RAW = "/surrogate_in/features_raw"

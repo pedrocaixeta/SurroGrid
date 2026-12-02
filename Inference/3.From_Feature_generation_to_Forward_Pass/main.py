@@ -34,6 +34,8 @@ import importlib.util
 import os
 from pathlib import Path
 import platform
+import random
+import re
 import socket
 import sys
 import time
@@ -458,8 +460,76 @@ def _worker_star(task):
 # --------------------------------------------------------------------------- #
 # ------------------------ Input Grid Discovery ----------------------------- #
 # --------------------------------------------------------------------------- #
-def discover_grids(input_dir, grid_id=None, dso_filter=None, suffix=cfg.INPUT_SUFFIX, limit=0):
-    """Discover matching `*_DmdAllocated.h5` grids grouped by DSO (deduplicated)."""
+def _parse_grid_id_filter(grid_ids):
+    """Parse one or more grid IDs (comma/space separated) into normalized lookup sets.
+
+    Returns:
+        tuple[set[str] | None, list[str]]:
+            - valid_id_variants: all zero-padded/unpadded string forms to match filenames
+            - canonical_tokens: deduplicated canonical tokens as provided by the user
+    """
+    if grid_ids is None:
+        return None, []
+
+    if isinstance(grid_ids, (list, tuple, set)):
+        raw_tokens = [str(item) for item in grid_ids]
+    else:
+        raw_tokens = [str(grid_ids)]
+
+    tokens = []
+    for raw in raw_tokens:
+        for tok in re.split(r"[\s,;]+", raw.strip()):
+            if tok:
+                tokens.append(tok)
+
+    if not tokens:
+        return None, []
+
+    valid_variants = set()
+    canonical_tokens = []
+    seen_canon = set()
+    for tok in tokens:
+        try:
+            val = int(tok)
+            variants = {str(val), f"{val:04d}", f"{val:05d}", tok}
+            canon = str(val)
+        except ValueError:
+            variants = {tok, tok.zfill(4), tok.zfill(5)}
+            canon = tok
+        valid_variants.update(variants)
+        if canon not in seen_canon:
+            seen_canon.add(canon)
+            canonical_tokens.append(canon)
+
+    return valid_variants, canonical_tokens
+
+
+def _canonical_grid_id(gid):
+    """Normalize a grid ID string for matching against canonical requested tokens."""
+    try:
+        return str(int(str(gid).strip()))
+    except ValueError:
+        return str(gid).strip()
+
+
+def discover_grids(
+    input_dir,
+    grid_id=None,
+    grid_ids=None,
+    dso_filter=None,
+    suffix=cfg.INPUT_SUFFIX,
+    limit=0,
+    random_grids=0,
+    random_seed=None,
+):
+    """Discover matching `*_DmdAllocated.h5` grids grouped by DSO (deduplicated).
+
+    Supports:
+    - Filtering by one or more explicit `grid_ids` (or legacy single `grid_id`).
+    - Filtering by DSO short codes (`dso_filter`).
+    - Sampling `random_grids` randomly per DSO without replacement (`random_seed` optional).
+    - Taking the first `limit` sorted grids per DSO (when `random_grids == 0`).
+    """
     entries = []
     with os.scandir(input_dir) as it:
         for entry in it:
@@ -467,17 +537,12 @@ def discover_grids(input_dir, grid_id=None, dso_filter=None, suffix=cfg.INPUT_SU
                 entries.append((entry.name, entry.path))
     entries.sort(key=lambda x: x[0])
 
-    valid_id_prefixes = None
-    if grid_id is not None:
-        try:
-            val = int(grid_id)
-            valid_id_prefixes = {str(val), f"{val:04d}", f"{val:05d}"}
-        except ValueError:
-            s = str(grid_id).strip()
-            valid_id_prefixes = {s, s.zfill(4), s.zfill(5)}
+    effective_grid_ids = grid_ids if grid_ids is not None else grid_id
+    valid_id_prefixes, requested_canonical = _parse_grid_id_filter(effective_grid_ids)
 
     by_dso = {}
     seen = set()
+    matched_canonical = set()
 
     for name, full_path in entries:
         gid, dso_short = parse_filename_grid_and_dso(name)
@@ -492,10 +557,30 @@ def discover_grids(input_dir, grid_id=None, dso_filter=None, suffix=cfg.INPUT_SU
         if dedup_key in seen:
             continue
         seen.add(dedup_key)
+        matched_canonical.add(_canonical_grid_id(gid))
 
         by_dso.setdefault(dso_key, []).append((gid, full_path))
 
-    if limit and int(limit) > 0:
+    # Warn clearly if any explicitly requested grid ID was not found
+    if requested_canonical:
+        missing_ids = [cid for cid in requested_canonical if cid not in matched_canonical]
+        if missing_ids:
+            print(
+                f"[WARNING] Requested grid ID(s) not found in '{input_dir}': {', '.join(missing_ids)}",
+                file=sys.stderr,
+                flush=True,
+            )
+
+    if random_grids and int(random_grids) > 0:
+        k = int(random_grids)
+        rng = random.Random(random_seed)
+        for dso_key in sorted(by_dso.keys()):
+            pool = by_dso[dso_key]
+            if len(pool) > k:
+                sampled = rng.sample(pool, k)
+                sampled.sort(key=lambda x: x[0])
+                by_dso[dso_key] = sampled
+    elif limit and int(limit) > 0:
         for dso_key in list(by_dso.keys()):
             by_dso[dso_key] = by_dso[dso_key][: int(limit)]
 
@@ -513,12 +598,35 @@ def main():
         "target",
         nargs="?",
         default="ALL",
-        help="DSO short code(s) (e.g. SWM, ByWrk, SWU,SWA or ALL) OR a grid ID when using --grid-id.",
+        help="DSO short code(s) (e.g. SWM, RegB, SWU,SWA or ALL). Defaults to ALL.",
     )
     parser.add_argument(
+        "--grid-ids",
         "--grid-id",
+        dest="grid_ids",
+        nargs="+",
         default=None,
-        help="Process only a single grid ID (e.g. 02086). Overrides DSO target.",
+        help=(
+            "Process only specific grid ID(s), comma- and/or space-separated "
+            "(e.g. --grid-ids 58270,58273,58306 or --grid-ids 58270 58273)."
+        ),
+    )
+    parser.add_argument(
+        "--random-grids",
+        nargs="?",
+        const=cfg.DEFAULT_RANDOM_GRIDS,
+        default=0,
+        type=int,
+        help=(
+            f"Randomly select N grids per DSO (default when flag is passed without a number: "
+            f"{cfg.DEFAULT_RANDOM_GRIDS})."
+        ),
+    )
+    parser.add_argument(
+        "--random-seed",
+        type=int,
+        default=None,
+        help="Optional integer RNG seed for --random-grids (default: fresh random seed, logged to stdout).",
     )
     parser.add_argument(
         "--input-dir",
@@ -532,8 +640,12 @@ def main():
     )
     parser.add_argument(
         "--output-dir",
-        default=cfg.STORAGE_DIR,
-        help=f"Output directory for compact *_Featured_Predicted.h5 files (default: {cfg.STORAGE_DIR}).",
+        default=None,
+        help=(
+            "Output directory for compact *_Featured_Predicted.h5 files "
+            f"(default: {cfg.STORAGE_DIR}; automatically switches to "
+            f"{cfg.STORAGE_DIR_WITH_LEGACY} when --with-legacy is enabled)."
+        ),
     )
     parser.add_argument(
         "--model-path",
@@ -575,10 +687,19 @@ def main():
         choices=["building", "roof_section"],
         help=f"Granularity of PV imperfection flip (default: {cfg.PV_IMPERFECTION_LEVEL}).",
     )
-    parser.add_argument(
+    legacy_group = parser.add_mutually_exclusive_group()
+    legacy_group.add_argument(
+        "--with-legacy",
+        action="store_true",
+        help=(
+            "Also compute and save /surrogate_in/legacy/* tables for verification/testing. "
+            "Unless --output-dir is explicitly set, writes to STORAGE_DIR_WITH_LEGACY."
+        ),
+    )
+    legacy_group.add_argument(
         "--no-legacy",
         action="store_true",
-        help="Skip saving /surrogate_in/legacy/* tables to cut output storage by ~47%%.",
+        help="Skip saving /surrogate_in/legacy/* tables (already the default).",
     )
     parser.add_argument(
         "--allow-missing-dh",
@@ -594,27 +715,61 @@ def main():
         "--limit",
         type=int,
         default=0,
-        help="Max grids per DSO for quick smoke tests (0 = all).",
+        help="Take the first N sorted grids per DSO for deterministic smoke tests (0 = all).",
     )
     args = parser.parse_args()
 
+    if args.random_grids < 0:
+        parser.error("--random-grids must be a non-negative integer.")
+    if args.random_grids > 0 and args.grid_ids is not None:
+        parser.error("Cannot combine --random-grids with --grid-ids.")
+    if args.random_grids > 0 and args.limit > 0:
+        parser.error("Cannot combine --random-grids with --limit.")
+
     t_all = time.perf_counter()
-    save_legacy = cfg.SAVE_LEGACY_FEATURES and (not args.no_legacy)
+
+    # Legacy tables are disabled by default (`SAVE_LEGACY_FEATURES = False`);
+    # opt in explicitly with `--with-legacy`.
+    if args.with_legacy:
+        save_legacy = True
+    elif args.no_legacy:
+        save_legacy = False
+    else:
+        save_legacy = bool(cfg.SAVE_LEGACY_FEATURES)
+
+    # Route outputs automatically to STORAGE_DIR_WITH_LEGACY when saving legacy tables,
+    # unless the caller explicitly passed --output-dir.
+    if args.output_dir is not None:
+        output_dir = args.output_dir
+    elif save_legacy:
+        output_dir = cfg.STORAGE_DIR_WITH_LEGACY
+    else:
+        output_dir = cfg.STORAGE_DIR
+
     device = ("cuda" if torch.cuda.is_available() else "cpu") if args.device == "auto" else args.device
 
-    if args.grid_id is not None:
-        dso_filter = None
-    elif args.target.strip().upper() == "ALL":
+    if args.target.strip().upper() == "ALL":
         dso_filter = None
     else:
         dso_filter = {tok.strip() for tok in args.target.split(",") if tok.strip()}
 
+    # Generate an explicit seed when --random-grids is active so the exact sample is logged
+    effective_random_seed = None
+    if args.random_grids > 0:
+        effective_random_seed = (
+            args.random_seed
+            if args.random_seed is not None
+            else int.from_bytes(os.urandom(4), "little")
+        )
+
     by_dso = discover_grids(
         args.input_dir,
-        grid_id=args.grid_id,
+        grid_ids=args.grid_ids,
         dso_filter=dso_filter,
         suffix=cfg.INPUT_SUFFIX,
         limit=args.limit,
+        random_grids=args.random_grids,
+        random_seed=effective_random_seed,
     )
     total_grids = sum(len(v) for v in by_dso.values())
     if total_grids == 0:
@@ -624,7 +779,7 @@ def main():
         )
         sys.exit(1)
 
-    os.makedirs(args.output_dir, exist_ok=True)
+    os.makedirs(output_dir, exist_ok=True)
     n_workers = max(1, int(args.n_cpu))
     # Avoid CPU oversubscription: each worker uses 1 PyTorch thread when running in parallel
     torch_threads_per_worker = 1 if n_workers > 1 else max(1, int(args.n_cpu))
@@ -633,14 +788,26 @@ def main():
     print("Combined Step 3 + Step 4: NAP Feature Generation -> Transformer Forward Pass")
     print(f"  Input dir       : {args.input_dir}")
     print(f"  DH table dir    : {args.dh_dir}")
-    print(f"  Output dir      : {args.output_dir}")
+    print(f"  Output dir      : {output_dir}")
     print(f"  Model           : {os.path.basename(args.model_path)} (device={device})")
     print(f"  DSOs / Grids    : {len(by_dso)} DSO(s), {total_grids:,} grid(s)")
+    if args.random_grids > 0:
+        print(f"  Selection mode  : random ({args.random_grids}/DSO, seed={effective_random_seed})")
+    elif args.grid_ids is not None:
+        print(f"  Selection mode  : explicit grid IDs")
+    elif args.limit > 0:
+        print(f"  Selection mode  : first {args.limit} sorted grid(s)/DSO")
+    else:
+        print("  Selection mode  : all matching grids")
     print(f"  Workers         : {n_workers} | Save legacy tables: {save_legacy}")
     print(
         f"  PV imperfection : p={args.pv_imperfection_prob:.2f} "
         f"(level={args.pv_imperfection_level}, seed={cfg.PV_RNG_BASE_SEED})"
     )
+    if args.random_grids > 0 or args.grid_ids is not None or total_grids <= 20:
+        for dso_k in sorted(by_dso.keys()):
+            ids_str = ", ".join(gid for gid, _ in by_dso[dso_k])
+            print(f"  Selected [{dso_k}] : {ids_str}")
     print("=" * 80, flush=True)
 
     n_ok = 0
@@ -677,7 +844,7 @@ def main():
             tasks.append(
                 {
                     "h5_path": h5_path,
-                    "output_dir": args.output_dir,
+                    "output_dir": output_dir,
                     "dh_grid_assignment": dh_assign,
                     "pv_cap_fraction": args.pv_cap_override,
                     "save_legacy": save_legacy,
