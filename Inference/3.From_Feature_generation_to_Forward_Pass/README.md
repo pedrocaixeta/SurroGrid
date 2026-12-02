@@ -33,6 +33,39 @@ cd Inference/3.From_Feature_generation_to_Forward_Pass
 ./run_feature_to_forward_pass.sh ALL --no-legacy
 ```
 
+#### Adapting Cluster, Partition, and Walltime on the Fly
+You can switch presets or override SLURM flags directly on the command line (no need to edit the script):
+
+| `--preset` | Cluster | Partition | QoS | Default CPUs | Default RAM | Notes |
+| :--- | :--- | :--- | :--- | ---: | :--- | :--- |
+| `cm4_tiny` *(default)* | `cm4` | `cm4_tiny` | `cm4_tiny` | 56 | full node | Fast for large DSOs (exclusive node) |
+| `cm4_inter` | `inter` | `cm4_inter` | *(none)* | 56 | full node | Interactive cluster, max 8 h |
+| `serial_std` | `serial` | `serial_std` | *(none)* | 8 | `32G` | Shared nodes — often starts immediately for small DSOs (max 24 h) |
+| `serial_long` | `serial` | `serial_long` | `cm4_serial_long` | 8 | `32G` | Shared nodes, up to 7 days |
+
+Useful CLI overrides (default walltime is `0-12:00:00`):
+- `--time D-HH:MM:SS` or `--walltime D-HH:MM:SS` (also supports `--time=...`)
+- `--preset NAME` (`cm4_tiny`, `cm4_inter`, `serial_std`, `serial_long`)
+- `--cluster NAME`, `--partition NAME`, `--qos NAME` (manual overrides; pass `--qos ""` for none)
+- `--cpus N`, `--mem SIZE` (e.g. `--cpus 16 --mem 48G`)
+- `--no-legacy`, `--overwrite`, `--limit N`, `--dry-run`
+
+Examples:
+```bash
+# Check idle CPU cores on shared serial nodes right now:
+sinfo -M serial -o "%P %C %m"
+
+# Small DSOs on shared serial_std with short walltime (fast queue start):
+./run_feature_to_forward_pass.sh RegB --preset serial_std --time 0-01:00:00
+./run_feature_to_forward_pass.sh SWU  --preset serial_std --time 0-00:30:00
+
+# Short walltime on cm4_tiny for faster SLURM backfill (~2-4 min runtime for RegB):
+./run_feature_to_forward_pass.sh RegB --preset cm4_tiny --time 0-00:30:00
+
+# Manual cluster/partition override:
+./run_feature_to_forward_pass.sh SWM --cluster cm4 --partition cm4_std --qos "" --cpus 56 --time 0-02:00:00
+```
+
 ### Local Test Run (WSL — uses `training` env which has PyTorch + vmdpy + tables)
 ```bash
 PYTHONDONTWRITEBYTECODE=1 /home/pedro/miniconda3/envs/training/bin/python main.py ALL \

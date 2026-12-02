@@ -112,12 +112,22 @@ DRY_RUN=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --preset)                PRESET="$2"; shift 2 ;;
+    --preset=*)              PRESET="${1#*=}"; shift ;;
+    --cluster)               CLUSTER="$2"; shift 2 ;;
+    --cluster=*)             CLUSTER="${1#*=}"; shift ;;
+    --partition)             PARTITION="$2"; shift 2 ;;
+    --partition=*)           PARTITION="${1#*=}"; shift ;;
+    --qos)                   QOS="$2"; shift 2 ;;
+    --qos=*)                 QOS="${1#*=}"; shift ;;
     --input-dir)             INPUT_DIR="$2"; shift 2 ;;
     --dh-dir)                DH_DIR="$2"; shift 2 ;;
     --output-dir)            OUTPUT_DIR="$2"; shift 2 ;;
     --cpus)                  CPUS_PER_TASK="$2"; shift 2 ;;
+    --cpus=*)                CPUS_PER_TASK="${1#*=}"; shift ;;
     --mem)                   MEM="$2"; shift 2 ;;
-    --walltime)              WALLTIME="$2"; shift 2 ;;
+    --mem=*)                 MEM="${1#*=}"; shift ;;
+    --walltime|--time)       WALLTIME="$2"; shift 2 ;;
+    --walltime=*|--time=*)   WALLTIME="${1#*=}"; shift ;;
     --limit)                 LIMIT="$2"; shift 2 ;;
     --pv-imperfection-level) PV_IMPERFECTION_LEVEL="$2"; shift 2 ;;
     --no-legacy)             NO_LEGACY=1; shift ;;
@@ -148,11 +158,18 @@ case "$PRESET" in
     [ "$MEM" = "__PRESET__" ] && MEM=""
     ;;
   cm4_inter)
-    CLUSTER="${CLUSTER:-cm4}"
+    CLUSTER="${CLUSTER:-inter}"
     PARTITION="${PARTITION:-cm4_inter}"
-    [ "$QOS" = "__PRESET__" ] && QOS="cm4_inter"
+    [ "$QOS" = "__PRESET__" ] && QOS=""
     CPUS_PER_TASK="${CPUS_PER_TASK:-56}"
     [ "$MEM" = "__PRESET__" ] && MEM=""
+    ;;
+  serial_std)
+    CLUSTER="${CLUSTER:-serial}"
+    PARTITION="${PARTITION:-serial_std}"
+    [ "$QOS" = "__PRESET__" ] && QOS=""
+    CPUS_PER_TASK="${CPUS_PER_TASK:-8}"
+    [ "$MEM" = "__PRESET__" ] && MEM="32G"
     ;;
   serial_long)
     CLUSTER="${CLUSTER:-serial}"
@@ -162,7 +179,7 @@ case "$PRESET" in
     [ "$MEM" = "__PRESET__" ] && MEM="32G"
     ;;
   *)
-    echo "ERROR: Unknown preset '$PRESET' (use cm4_tiny, cm4_inter, or serial_long)." >&2
+    echo "ERROR: Unknown preset '$PRESET' (use cm4_tiny, cm4_inter, serial_std, or serial_long)." >&2
     exit 1
     ;;
 esac
