@@ -872,6 +872,9 @@ def _run_loop3_dso_capacity(
     newly_rejected = 0
     iterations = 0
     batch_size_x = max(1, int(batch_size_x))
+    prev_d_min = None
+    s_all = np.empty(n_cand, dtype=np.float64)
+    t_loop3 = time.perf_counter()
 
     while current_hp_hr_cap_kw > target_cap_kw and np.any(alive):
         iterations += 1
@@ -879,9 +882,11 @@ def _run_loop3_dso_capacity(
         n_active = len(active_pos)
 
         if has_dh_seed:
-            d_active = d_cand[active_pos]
-            d_min = float(np.min(d_active))
-            s_active = w1 * (d_min / d_active) + static_s[active_pos]
+            d_min = float(np.min(d_cand[active_pos]))
+            if prev_d_min != d_min:
+                s_all[active_pos] = w1 * (d_min / d_cand[active_pos]) + static_s[active_pos]
+                prev_d_min = d_min
+            s_active = s_all[active_pos]
         else:
             s_active = static_s[active_pos]
 
@@ -924,17 +929,39 @@ def _run_loop3_dso_capacity(
                 status_arr[df_row_idx] = STATUS_REJ_L3
                 newly_rejected += 1
 
-        # Incrementally update nearest-DH distances against the newly connected batch
+        # Exact bounding-box filtered distance update against the newly connected batch
         if batch_new_coords and current_hp_hr_cap_kw > target_cap_kw and np.any(alive):
-            rem_pos = np.flatnonzero(alive)
-            rx = cand_x[rem_pos]
-            ry = cand_y[rem_pos]
-            cur_d = d_cand[rem_pos]
-            for nx, ny in batch_new_coords:
-                dist_new = np.maximum(min_dist_m, np.hypot(rx - nx, ry - ny))
-                cur_d = np.minimum(cur_d, dist_new)
-            d_cand[rem_pos] = cur_d
+            bx = [pt[0] for pt in batch_new_coords]
+            by = [pt[1] for pt in batch_new_coords]
+            bx0, bx1, by0, by1 = min(bx), max(bx), min(by), max(by)
+            upd_mask = (
+                alive
+                & (d_cand > min_dist_m)
+                & (cand_x >= bx0 - d_cand)
+                & (cand_x <= bx1 + d_cand)
+                & (cand_y >= by0 - d_cand)
+                & (cand_y <= by1 + d_cand)
+            )
+            rem_pos = np.flatnonzero(upd_mask)
+            if len(rem_pos) > 0:
+                rx = cand_x[rem_pos]
+                ry = cand_y[rem_pos]
+                cur_d = d_cand[rem_pos]
+                for nx, ny in batch_new_coords:
+                    dist_new = np.maximum(min_dist_m, np.hypot(rx - nx, ry - ny))
+                    cur_d = np.minimum(cur_d, dist_new)
+                d_cand[rem_pos] = cur_d
+                if prev_d_min is not None:
+                    s_all[rem_pos] = w1 * (prev_d_min / cur_d) + static_s[rem_pos]
             has_dh_seed = True
+
+        if iterations % 5000 == 0:
+            print(
+                f"    [Loop 3 progress] iter={iterations:,} | "
+                f"HP+HR={current_hp_hr_cap_kw / 1000.0:.2f}/{target_cap_mw:.2f} MW | "
+                f"connected={newly_connected:,} ({time.perf_counter() - t_loop3:.1f}s)...",
+                flush=True,
+            )
 
     df["heat_source_assignment"] = status_arr
     return {

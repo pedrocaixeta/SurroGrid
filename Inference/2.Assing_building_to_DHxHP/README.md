@@ -84,6 +84,9 @@ cd Inference/2.Assing_building_to_DHxHP
 
 # Run locally / interactively without SLURM (e.g. on Grids_for_testing):
 python3 assign_dh_hp.py ALL --input-dir Grids_for_testing --output-dir Grids_for_testing/test_output --n-cpu 4
+
+# Re-run Loops 1-3 locally from already-downloaded DSO Excel/CSV/H5 tables in results/:
+python3 assign_dh_hp.py SWM --from-table results --output-dir results
 ```
 
 ---
