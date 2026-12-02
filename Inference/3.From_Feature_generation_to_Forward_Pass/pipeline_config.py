@@ -68,19 +68,20 @@ PV_LEGACY_ENERGY_FRACTION = 0.6766
 # Default placeholder cap fraction of max installable LV rooftop kWp (65% Regionalszenario benchmark)
 PV_CAP_FRACTION_DEFAULT = 0.65
 
-# Hardcoded per-DSO installed capacity cap fractions (target_LV_MWp / max_installable_LV_MWp).
-# Update these values once `_Define_PV_installed_capacity_CAP/parse_pv_capacity.py` finishes on LRZ!
+# Hardcoded per-DSO installed capacity cap fractions (target_LV_MWp / max_installable_LV_MWp),
+# derived in `_Define_PV_installed_capacity_CAP/DSO_max_installable_PV_capacity.xlsx`
+# (sheet `Estimate PV installation cap`, including NS + UW MS/NS LV share).
 PV_CAP_FRACTION_BY_DSO = {
-    "AllgN": 0.65,
-    "ByWrk": 0.65,
-    "LEW": 0.65,
-    "MFrak": 0.65,
-    "Nrgie": 0.65,
-    "RegB": 0.65,
-    "SWU": 0.65,
-    "SWA": 0.65,
-    "SWM": 0.65,
-    "nVNB": 0.65,
+    "AllgN": 0.4340,
+    "ByWrk": 0.5352,
+    "LEW": 0.6169,
+    "MFrak": 0.4243,
+    "Nrgie": 0.7517,
+    "RegB": 0.3702,
+    "SWU": 0.3792,
+    "SWA": 0.3784,
+    "SWM": 0.1997,
+    "nVNB": 0.4452,
 }
 
 # Imperfection probability during greedy roof selection (0.90 = 90% acceptance in Pass 1)
