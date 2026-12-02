@@ -2,5 +2,8 @@
 tile_cache/
 logs/
 maps/
+data/
+plot_dh_hp_map.py
+README.md
 __pycache__/
 *.pyc
